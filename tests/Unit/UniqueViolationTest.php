@@ -1,32 +1,78 @@
 <?php
 
+declare(strict_types=1);
+
 use Illuminate\Database\QueryException;
 use Pharaonic\Laravel\Follows\Support\FollowManager;
 
 test('only unique violations are recognized', function (string $sqlState, ?int $driverCode, string $message, bool $unique) {
-    $pdo = new PDOException($message);
-    $pdo->errorInfo = [$sqlState, $driverCode, $message];
-
-    expect(FollowManager::isUniqueViolation(new QueryException('testing', 'insert into "follows" ...', [], $pdo)))->toBe($unique);
+    $this->assertSame($unique, FollowManager::isUniqueViolation(followsQueryException($sqlState, $driverCode, $message)));
 })->with([
-    'mysql duplicate entry' => ['23000', 1062, "SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry 'x' for key 'follows_unique_pair'", true],
-    'mysql not null' => ['23000', 1048, "SQLSTATE[23000]: Integrity constraint violation: 1048 Column 'follower_id' cannot be null", false],
-    'mysql foreign key' => ['23000', 1452, 'SQLSTATE[23000]: Integrity constraint violation: 1452 Cannot add or update a child row', false],
-    'mysql gone away' => ['HY000', 2006, 'SQLSTATE[HY000]: General error: 2006 MySQL server has gone away', false],
-    'pgsql unique violation' => ['23505', 7, 'SQLSTATE[23505]: Unique violation: 7 ERROR: duplicate key value violates unique constraint "follows_unique_pair"', true],
-    'pgsql not null' => ['23502', 7, 'SQLSTATE[23502]: Not null violation: 7 ERROR: null value in column "follower_id"', false],
-    'sqlite unique' => ['23000', 19, 'SQLSTATE[23000]: Integrity constraint violation: 19 UNIQUE constraint failed: follows.followable_type, follows.followable_id', true],
-    'sqlite not null' => ['23000', 19, 'SQLSTATE[23000]: Integrity constraint violation: 19 NOT NULL constraint failed: follows.follower_id', false],
-    'sqlite locked' => ['HY000', 5, 'SQLSTATE[HY000]: General error: 5 database is locked', false],
-    'sqlsrv duplicate key' => ['23000', 2627, 'SQLSTATE[23000]: [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Violation of UNIQUE KEY constraint', true],
-    'sqlsrv unique index' => ['23000', 2601, 'SQLSTATE[23000]: [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Cannot insert duplicate key row', true],
+    'mysql duplicate entry' => ['23000', 1062, "Duplicate entry 'x' for key 'follows_unique_pair'", true],
+    'mysql not null' => ['23000', 1048, "Column 'follower_id' cannot be null", false],
+    'mysql foreign key' => ['23000', 1452, 'Cannot add or update a child row', false],
+    'mysql gone away' => ['HY000', 2006, 'MySQL server has gone away', false],
+    'pgsql unique violation' => ['23505', 7, 'ERROR:  duplicate key value violates unique constraint "follows_unique_pair"', true],
+    'pgsql not null' => ['23502', 7, 'ERROR:  null value in column "follower_id"', false],
+    'sqlite unique' => ['23000', 19, 'UNIQUE constraint failed: follows.followable_type, follows.followable_id', true],
+    'sqlite unique, extended code' => ['23000', 2067, 'UNIQUE constraint failed: follows.followable_type, follows.followable_id', true],
+    'sqlite not null' => ['23000', 19, 'NOT NULL constraint failed: follows.follower_id', false],
+    'sqlite check quoting the unique text' => ['23000', 19, "CHECK constraint failed: x = 'UNIQUE constraint failed: '", false],
+    'sqlite locked' => ['HY000', 5, 'database is locked', false],
+    'unique code with another sqlstate' => ['HY000', 1062, "Duplicate entry 'x' for key 'follows_unique_pair'", false],
+    'mariadb snapshot conflict' => ['HY000', 1020, "Record has changed since last read in table 'follows'", false],
+    'sqlsrv duplicate key' => ['23000', 2627, "[Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Violation of UNIQUE KEY constraint 'follows_unique_pair'.", true],
+    'sqlsrv unique index' => ['23000', 2601, "[Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Cannot insert duplicate key row in object 'dbo.follows' with unique index 'follows_unique_pair'.", true],
 ]);
+
+test('bindings never make an error a unique violation', function () {
+    // Laravel appends the statement with its bindings to the message.
+    $exception = followsQueryException('23000', 1048, "Column 'follower_id' cannot be null", ["UNIQUE constraint failed: ' for key 'follows_unique_pair'"]);
+
+    $this->assertStringContainsString('follows_unique_pair', $exception->getMessage());
+    $this->assertFalse(FollowManager::isUniqueViolation($exception));
+    $this->assertFalse(FollowManager::isPairViolation($exception, 'follows'));
+});
+
+test('bindings never make another index the pair index', function () {
+    $exception = followsQueryException('23000', 1062, "Duplicate entry 'x' for key 'follows_one_per_follower'", ["x' for key 'follows_unique_pair'"]);
+
+    $this->assertStringContainsString('follows_unique_pair', $exception->getMessage());
+    $this->assertTrue(FollowManager::isUniqueViolation($exception));
+    $this->assertFalse(FollowManager::isPairViolation($exception, 'follows'));
+});
+
+test('only the pair index is recognized', function (string $sqlState, int $driverCode, string $message, bool $pair) {
+    $this->assertSame($pair, FollowManager::isPairViolation(followsQueryException($sqlState, $driverCode, $message), 'follows'));
+})->with([
+    'mysql 5.7 and mariadb' => ['23000', 1062, "Duplicate entry 'P-1-U-1' for key 'follows_unique_pair'", true],
+    'mysql 8' => ['23000', 1062, "Duplicate entry 'P-1-U-1' for key 'follows.follows_unique_pair'", true],
+    'mysql, a value quoting the index' => ['23000', 1062, "Duplicate entry 'x' for key 'follows_unique_pair'-1' for key 'follows_one_per_follower'", false],
+    'pgsql' => ['23505', 7, "ERROR:  duplicate key value violates unique constraint \"follows_unique_pair\"\nDETAIL:  Key (followable_type)=(x) already exists.", true],
+    'pgsql, a value quoting the index' => ['23505', 7, "ERROR:  duplicate key value violates unique constraint \"follows_one_per_follower\"\nDETAIL:  Key (follower_type)=(constraint \"follows_unique_pair\") already exists.", false],
+    'sqlsrv' => ['23000', 2601, "[Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Cannot insert duplicate key row in object 'dbo.follows' with unique index 'follows_unique_pair'. The duplicate key value is (x).", true],
+    'sqlsrv, a value quoting the index' => ['23000', 2601, "[Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Cannot insert duplicate key row in object 'dbo.follows' with unique index 'follows_one_per_follower'. The duplicate key value is (with unique index 'follows_unique_pair'.).", false],
+    'another index' => ['23000', 1062, "Duplicate entry 'x' for key 'follows_one_per_follower'", false],
+    'a longer index name' => ['23000', 1062, "Duplicate entry 'x' for key 'old_follows_unique_pair'", false],
+    'not a unique violation' => ['23000', 1048, "Column 'follows_unique_pair' cannot be null", false],
+    'sqlite lists columns' => ['23000', 19, 'UNIQUE constraint failed: follows.followable_type, follows.followable_id', false],
+]);
+
+test('the driver text is read from the PDO message without error info', function () {
+    $pdo = new PDOException("SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry 'x' for key 'follows_unique_pair'", 23000);
+    $exception = new QueryException('testing', 'insert into "follows" ...', ["' for key 'follows_one_per_follower'"], $pdo);
+    $exception->errorInfo = ['23000', 1062];
+
+    $this->assertTrue(FollowManager::isPairViolation($exception, 'follows'));
+});
 
 test('only deadlocks are recognized', function (string $sqlState, ?int $driverCode, string $message, bool $deadlock) {
     $pdo = new PDOException($message);
     $pdo->errorInfo = [$sqlState, $driverCode, $message];
 
-    expect(FollowManager::isDeadlock(new QueryException('testing', 'insert into "follows" ...', [], $pdo)))->toBe($deadlock);
+    $exception = new QueryException('testing', 'insert into "follows" ...', [], $pdo);
+
+    $this->assertSame($deadlock, FollowManager::isDeadlock($exception));
 })->with([
     'mysql deadlock' => ['40001', 1213, 'SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock', true],
     'mysql lock wait timeout' => ['HY000', 1205, 'SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded', false],
@@ -37,3 +83,14 @@ test('only deadlocks are recognized', function (string $sqlState, ?int $driverCo
     'sqlite locked' => ['HY000', 5, 'SQLSTATE[HY000]: General error: 5 database is locked', false],
     'sqlsrv deadlock victim' => ['40001', 1205, 'SQLSTATE[40001]: [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Transaction was deadlocked', true],
 ]);
+
+/**
+ * @param  array<int, string>  $bindings
+ */
+function followsQueryException(string $sqlState, ?int $driverCode, string $message, array $bindings = []): QueryException
+{
+    $pdo = new PDOException('SQLSTATE['.$sqlState.']: '.$message);
+    $pdo->errorInfo = [$sqlState, $driverCode, $message];
+
+    return new QueryException('testing', 'insert into "follows" values (?)', $bindings, $pdo);
+}
