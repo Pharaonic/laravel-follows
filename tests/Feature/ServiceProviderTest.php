@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 use Illuminate\Support\ServiceProvider;
 use Pharaonic\Laravel\Follows\FollowsServiceProvider;
 
@@ -41,4 +43,15 @@ test('the migrations are published to database migrations', function () {
         $this->assertArrayHasKey($source, $published, $tag);
         $this->assertSame($this->app->databasePath('migrations'), $published[$source]);
     }
+});
+
+test('the configuration survives config cache', function () {
+    // What config:cache does: var_export the whole repository and require it back.
+    $file = tempnam(sys_get_temp_dir(), 'follows-config-');
+    $this->assertIsString($file);
+    file_put_contents($file, '<?php return '.var_export($this->app['config']->all(), true).';'.PHP_EOL);
+    $cached = require $file;
+    unlink($file);
+
+    $this->assertSame(['table' => 'follows', 'cleanup_on_delete' => true, 'events' => true], $cached['pharaonic']['follows']);
 });
