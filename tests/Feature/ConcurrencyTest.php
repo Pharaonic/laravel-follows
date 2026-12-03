@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Pharaonic\Laravel\Follows\Tests\Feature;
 
 use Pharaonic\Laravel\Follows\Models\Follow;

@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Pharaonic\Laravel\Follows\Tests\Concurrency;
 
 use Pharaonic\Laravel\Follows\Tests\TestCase;
