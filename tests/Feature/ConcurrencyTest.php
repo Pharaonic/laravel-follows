@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 use Pharaonic\Laravel\Follows\Models\Follow;
 use Pharaonic\Laravel\Follows\Tests\Fixtures\Post;
 use Pharaonic\Laravel\Follows\Tests\Fixtures\User;
