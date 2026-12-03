@@ -19,6 +19,14 @@ $post->forceDelete();  // the follows are deleted
 
 The cleanup deletes the rows with one query and dispatches no `FollowRemoved` events.
 
+The cleanup runs after the model's own delete, in its `deleted` event, and opens no transaction of its own. When the cleanup query fails, the model is already deleted and its follows stay. To make both succeed or fail together, delete the model inside a transaction on the follows' connection:
+
+```php
+DB::transaction(fn () => $post->delete());
+```
+
+The follows table uses the application's default connection. A model stored on another connection is deleted on that connection and its follows on the default one, so no single transaction covers both.
+
 ### Turning cleanup off
 
 ```php title="config/pharaonic/follows.php"

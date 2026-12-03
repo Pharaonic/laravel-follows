@@ -36,7 +36,38 @@ protected $listen = [
 
 ### When listeners run
 
-The events are dispatched right after the insert or delete. When you follow inside a database transaction, the listeners run before that transaction commits, and a rollback afterwards does not take the event back. Make a listener that must only see committed follows a queued listener dispatched after your transaction, or call `follow()` outside it.
+Outside a transaction, the events are dispatched right after the insert or delete. Inside one, they wait until the outermost transaction on the `Follow` model's connection commits, so a listener only ever sees committed follows:
+
+```php
+DB::transaction(function () use ($user, $post) {
+    $user->follow($post);   // no event yet
+    // ...
+});                          // committed: FollowCreated is dispatched now
+```
+
+When the transaction, or the savepoint the change was made in, rolls back, its events are dropped: a listener never hears about a follow that was rolled back. A nested `DB::transaction()` committing is not enough; the events wait for the outermost one.
+
+### Turning events off
+
+Set `events` to false to dispatch neither event:
+
+```php title="config/pharaonic/follows.php"
+'events' => false,
+```
+
+To silence them for one piece of work, such as an import, wrap it in `Follow::withoutFollowEvents()`. It returns the callback's result, scopes nest, and events come back when the callback ends, even when it throws:
+
+```php
+use Pharaonic\Laravel\Follows\Models\Follow;
+
+Follow::withoutFollowEvents(function () use ($user, $posts) {
+    foreach ($posts as $post) {
+        $user->follow($post);
+    }
+});
+```
+
+The decision is taken when the follow changes: a change made inside the scope stays silent even when its transaction commits after the scope ended. Laravel's own events, such as the `Follow` model's `created`, and other packages' events are not affected.
 
 ### Model events
 

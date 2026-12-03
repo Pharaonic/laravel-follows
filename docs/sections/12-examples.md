@@ -46,14 +46,22 @@ Send the state the user wants, so a double click can't undo itself, and return t
 One query for the posts, their counts and whether the viewer followed each one.
 
 ```php title="app/Http/Controllers/FeedController.php"
-public function index(Request $request)
-{
-    $posts = Post::withCount([
-        'followers',
-        'followers as followed_by_me' => fn ($query) => $query->whereFollower($request->user()),
-    ])->latest()->paginate(20);
+namespace App\Http\Controllers;
 
-    return view('feed', compact('posts'));
+use App\Models\Post;
+use Illuminate\Http\Request;
+
+class FeedController extends Controller
+{
+    public function index(Request $request)
+    {
+        $posts = Post::withCount([
+            'followers',
+            'followers as followed_by_me' => fn ($query) => $query->whereFollower($request->user()),
+        ])->latest()->paginate(20);
+
+        return view('feed', compact('posts'));
+    }
 }
 ```
 
@@ -74,9 +82,16 @@ $follows = $request->user()->followings()->with('followable')->latest()->paginat
 `User` uses both traits, so users can follow users.
 
 ```php title="app/Models/User.php"
+namespace App\Models;
+
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Pharaonic\Laravel\Follows\Concerns\CanFollow;
+use Pharaonic\Laravel\Follows\Concerns\HasFollowers;
+
 class User extends Authenticatable
 {
-    use CanFollow, HasFollowers;
+    use CanFollow;
+    use HasFollowers;
 }
 ```
 
@@ -91,12 +106,21 @@ User::whereFollowedBy($alice)->get();            // the users Alice follows
 ### 5. Notifying the author
 
 ```php title="app/Listeners/NotifyAuthor.php"
-public function handle(FollowCreated $event)
+namespace App\Listeners;
+
+use App\Notifications\PostFollowed;
+use App\Models\Post;
+use Pharaonic\Laravel\Follows\Events\FollowCreated;
+
+class NotifyAuthor
 {
-    if ($event->followable instanceof Post && ! $event->followable->author->is($event->follower)) {
-        $event->followable->author->notify(new PostFollowed($event->follower));
+    public function handle(FollowCreated $event)
+    {
+        if ($event->followable instanceof Post && ! $event->followable->author->is($event->follower)) {
+            $event->followable->author->notify(new PostFollowed($event->follower));
+        }
     }
 }
 ```
 
-Register it for `Pharaonic\Laravel\Follows\Events\FollowCreated` in your `EventServiceProvider`.
+The event is dispatched once the follow is committed, so the listener never notifies about a follow that was rolled back. Register it for `Pharaonic\Laravel\Follows\Events\FollowCreated` in your `EventServiceProvider`.
