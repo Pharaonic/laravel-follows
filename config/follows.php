@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 return [
 
     /*
@@ -27,5 +29,18 @@ return [
     */
 
     'cleanup_on_delete' => true,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Events
+    |--------------------------------------------------------------------------
+    |
+    | Dispatch FollowCreated and FollowRemoved once the change commits (after
+    | the outermost transaction, none on rollback). Turn this off to dispatch
+    | none; Follow::withoutFollowEvents() suppresses them for one callback.
+    |
+    */
+
+    'events' => true,
 
 ];
