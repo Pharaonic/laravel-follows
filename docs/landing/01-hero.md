@@ -9,6 +9,8 @@ badges:
     color: purple
   - label: "{package.downloadsShort}+ downloads"
     color: blue
+  - label: AI Ready · Laravel Boost
+    color: violet
 eyebrow: "{package.name}"
 title: One follow per pair,
 highlight: guaranteed by the database
@@ -27,4 +29,4 @@ labels:
   copied: Copied!
 ---
 
-Add `CanFollow` to the model that follows and `HasFollowers` to the model that is followed, run one migration, and write `$user->follow($post)`. A unique index keeps each pair to one row, even when two requests arrive at once.
+Add `CanFollow` to the model that follows and `HasFollowers` to the model that is followed, run one migration, and write `$user->follow($post)`. A unique index keeps each pair to one row, even when two requests arrive at once. It is AI ready: `php artisan boost:install` teaches your coding agent the whole package through Laravel Boost.
