@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## 8.2.0 - Unreleased
 
+### Changed
+
+- A deadlock or MariaDB's error 1020 outside a transaction now runs the insert or delete again up to five runs in all, one budget shared by every reason to run again, after a short jittered pause that grows with each run. It was three runs without a pause, and error 1020 was not retried. Errors are recognized from `errorInfo` only. Inside a transaction these errors still reach the caller.
+
 ### Fixed
 
 - The publish-tag tests compare paths with forward slashes, so they pass on Windows.
