@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## 13.2.0 - Unreleased
+
+### Fixed
+
+- The publish-tag tests compare paths with forward slashes, so they pass on Windows.
+
 ## 13.1.0 - 2026-12-04
 
 ### Behavior Changes from 13.0.x
