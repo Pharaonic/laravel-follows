@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Pharaonic\Laravel\Follows\Relations;
 
 use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
@@ -44,10 +46,8 @@ final class FollowsMorphMany extends MorphMany
 
     /**
      * The parent key, as the string the follows table stores.
-     *
-     * @return mixed
      */
-    public function getParentKey()
+    public function getParentKey(): mixed
     {
         $key = parent::getParentKey();
 
@@ -58,9 +58,8 @@ final class FollowsMorphMany extends MorphMany
      * Constrain eager loading to the parents' keys, as strings.
      *
      * @param  array<int, TDeclaringModel>  $models
-     * @return void
      */
-    public function addEagerConstraints(array $models)
+    public function addEagerConstraints(array $models): void
     {
         $keys = [];
 
@@ -84,7 +83,7 @@ final class FollowsMorphMany extends MorphMany
      * @param  mixed  $columns
      * @return Builder<Follow>
      */
-    public function getRelationExistenceQuery(Builder $query, Builder $parentQuery, $columns = ['*'])
+    public function getRelationExistenceQuery(Builder $query, Builder $parentQuery, $columns = ['*']): Builder
     {
         $connection = $query->getQuery()->getConnection();
         $driver = $connection instanceof Connection ? $connection->getDriverName() : null;

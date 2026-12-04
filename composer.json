@@ -24,9 +24,13 @@
   },
   "require": {
     "php": ">=8.3 <8.6",
+    "illuminate/config": "^13.0",
+    "illuminate/container": "^13.0",
     "illuminate/contracts": "^13.0",
     "illuminate/database": "^13.0",
-    "illuminate/support": "^13.0"
+    "illuminate/events": "^13.0",
+    "illuminate/support": "^13.0",
+    "illuminate/translation": "^13.0"
   },
   "require-dev": {
     "laravel/pint": "^1.20",

@@ -1,9 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Pharaonic\Laravel\Follows\Models\Follow;
+use Pharaonic\Laravel\Follows\Support\FollowManager;
 
 /**
  * One row per follower and followable pair. The ids are strings, so integer,
@@ -22,11 +25,7 @@ class CreatePharaonicFollowsTable extends Migration
         $name = (new Follow)->getTable();
 
         if (Schema::hasTable($name)) {
-            throw new RuntimeException(sprintf(
-                'The [%s] table already exists, so pharaonic/laravel-follows cannot create it. '
-                .'Set pharaonic.follows.table to another name, or move the existing table out of the way.',
-                $name
-            ));
+            throw new RuntimeException(FollowManager::message('table_exists', ['table' => $name]));
         }
 
         Schema::create($name, function (Blueprint $table) use ($name) {
