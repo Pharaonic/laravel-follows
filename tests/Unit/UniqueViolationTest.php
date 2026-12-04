@@ -84,6 +84,22 @@ test('only deadlocks are recognized', function (string $sqlState, ?int $driverCo
     'sqlsrv deadlock victim' => ['40001', 1205, 'SQLSTATE[40001]: [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Transaction was deadlocked', true],
 ]);
 
+test('only snapshot conflicts are recognized', function (string $sqlState, int|string|null $driverCode, string $message, bool $conflict) {
+    $pdo = new PDOException('SQLSTATE['.$sqlState.']: General error: '.$message);
+    $pdo->errorInfo = [$sqlState, $driverCode, $message];
+
+    // The bindings Laravel appends to the message never count.
+    $exception = new QueryException('testing', 'insert into "follows" ...', ['1020'], $pdo);
+
+    expect(FollowManager::isSnapshotConflict($exception))->toBe($conflict);
+})->with([
+    'mariadb record changed' => ['HY000', 1020, "Record has changed since last read in table 'follows'", true],
+    'driver code as a string' => ['HY000', '1020', "Record has changed since last read in table 'follows'", true],
+    'mysql deadlock' => ['40001', 1213, 'Deadlock found when trying to get lock', false],
+    'pgsql error 1020 in the text only' => ['22P02', 7, 'ERROR:  invalid input syntax: 1020', false],
+    'no driver code' => ['HY000', null, 'General error: 1020', false],
+]);
+
 /**
  * @param  array<int, string>  $bindings
  */
