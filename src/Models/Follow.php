@@ -1,11 +1,14 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Pharaonic\Laravel\Follows\Models;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Facades\Config;
+use Pharaonic\Laravel\Follows\Support\EventSwitch;
 use Pharaonic\Laravel\Follows\Support\FollowManager;
 
 /**
@@ -32,6 +35,22 @@ class Follow extends Model
         'followable_type',
         'followable_id',
     ];
+
+    /**
+     * Run the callback without dispatching FollowCreated or FollowRemoved for
+     * the follows it changes, even when their transaction commits later.
+     * Scopes nest, and events come back even when the callback throws.
+     * Eloquent's own model events are not affected.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     */
+    public static function withoutFollowEvents(callable $callback): mixed
+    {
+        return EventSwitch::suppress($callback);
+    }
 
     /**
      * The table from the pharaonic.follows.table setting, unless a subclass sets $table.
