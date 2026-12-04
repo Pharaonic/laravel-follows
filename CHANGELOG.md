@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## 10.2.0 - Unreleased
+
+### Fixed
+
+- The publish-tag tests compare paths with forward slashes, so they pass on Windows.
+
 ## 10.1.0 - 2026-12-04
 
 ### Behavior Changes from 10.0.x
