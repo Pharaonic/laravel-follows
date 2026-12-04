@@ -1,8 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Pharaonic\Laravel\Follows\Tests\Feature;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
@@ -17,6 +20,41 @@ use Pharaonic\Laravel\Follows\Tests\TestCase;
 
 class IntegrityTest extends TestCase
 {
+    private function skipOnSqlite(): void
+    {
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            $this->markTestSkipped('SQLite lets one connection write at a time.');
+        }
+    }
+
+    private function isMariaDb(): bool
+    {
+        if (DB::connection()->getDriverName() !== 'mysql') {
+            return false;
+        }
+
+        $version = DB::selectOne('select version() as version');
+
+        return is_object($version) && str_contains((string) $version->version, 'MariaDB');
+    }
+
+    /**
+     * Commit the pair's follow through a second connection, as another request would.
+     */
+    private function commitFollowElsewhere(User $user, Post $post): void
+    {
+        $this->app['config']->set('database.connections.other', $this->app['config']->get('database.connections.testing'));
+
+        DB::connection('other')->table('follows')->insert([
+            'follower_type' => User::class,
+            'follower_id' => (string) $user->getKey(),
+            'followable_type' => Post::class,
+            'followable_id' => (string) $post->getKey(),
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ]);
+    }
+
     public function test_a_follow_written_by_another_connection_is_reported_as_already_followed(): void
     {
         $this->useSharedDatabase();
@@ -45,34 +83,56 @@ class IntegrityTest extends TestCase
 
     public function test_a_follow_committed_during_the_callers_transaction_is_found_not_thrown(): void
     {
-        if (DB::connection()->getDriverName() === 'sqlite') {
-            $this->markTestSkipped('SQLite lets one connection write at a time.');
-        }
+        $this->skipOnSqlite();
 
         $user = User::create();
         $post = Post::create();
-        $this->app['config']->set('database.connections.other', $this->app['config']->get('database.connections.testing'));
 
         DB::transaction(function () use ($user, $post) {
-            // MySQL (REPEATABLE READ) takes the transaction's snapshot at its first read.
+            // MySQL and MariaDB (REPEATABLE READ) take the transaction's snapshot at its first read.
             $this->assertFalse($user->isFollowing($post));
+            $this->commitFollowElsewhere($user, $post);
 
-            DB::connection('other')->table('follows')->insert([
-                'follower_type' => User::class,
-                'follower_id' => (string) $user->getKey(),
-                'followable_type' => Post::class,
-                'followable_id' => (string) $post->getKey(),
-                'created_at' => Carbon::now(),
-                'updated_at' => Carbon::now(),
-            ]);
-
+            // No locking read: MariaDB 11.6.2+ would roll the whole transaction back (error 1020).
             $this->assertFalse($user->follow($post));
-            $this->assertFalse($user->toggleFollow($post));
+            $this->assertFalse($post->followBy($user));
+
+            // The transaction is still usable.
+            $this->assertTrue(User::create()->follow($post));
         });
         DB::disconnect('other');
 
-        $this->assertFalse($user->isFollowing($post));
-        $this->assertSame(0, Follow::query()->count());
+        $this->assertSame(2, Follow::query()->count());
+    }
+
+    public function test_a_toggle_of_a_follow_committed_during_the_callers_transaction(): void
+    {
+        $this->skipOnSqlite();
+
+        $user = User::create();
+        $post = Post::create();
+        $mariaDb = $this->isMariaDb();
+
+        try {
+            DB::transaction(function () use ($user, $post) {
+                $this->assertFalse($user->isFollowing($post));
+                $this->commitFollowElsewhere($user, $post);
+
+                // The toggle needs the row to delete it: a locking read on MySQL and PostgreSQL.
+                $this->assertFalse($user->toggleFollow($post));
+            });
+
+            $this->assertFalse($mariaDb, 'MariaDB with snapshot isolation refuses the locking read.');
+            $this->assertSame(0, Follow::query()->count());
+        } catch (QueryException $exception) {
+            // MariaDB 11.6.2+ rolled the caller's transaction back (error 1020): only the caller can retry it.
+            $this->assertTrue($mariaDb, $exception->getMessage());
+            $this->assertSame(1020, $exception->errorInfo[1] ?? null);
+            $this->assertSame(0, DB::transactionLevel());
+            $this->assertSame(1, Follow::query()->count());
+        } finally {
+            DB::disconnect('other');
+        }
     }
 
     public function test_a_violation_of_another_unique_index_is_not_swallowed(): void
@@ -87,6 +147,33 @@ class IntegrityTest extends TestCase
         $this->expectException(QueryException::class);
 
         $user->follow(Post::create());
+    }
+
+    public function test_a_value_naming_the_pair_index_does_not_disguise_another_violation(): void
+    {
+        // The exception message also holds the statement's bindings: a morph type
+        // (or key) quoting the pair index must not pass for the pair's own refusal.
+        Relation::morphMap(["x' for key 'follows_unique_pair'" => User::class, 'post' => Post::class]);
+
+        Schema::table('follows', function (Blueprint $table) {
+            $table->unique(['follower_type', 'follower_id'], 'follows_one_per_follower');
+        });
+
+        $user = User::create();
+        $this->assertTrue($user->follow(Post::create()));
+
+        DB::beginTransaction();
+
+        try {
+            $user->follow(Post::create());
+            $this->fail('Another unique index was reported as "already followed".');
+        } catch (QueryException $exception) {
+            $this->assertStringContainsString('follows_unique_pair', $exception->getMessage());
+        } finally {
+            DB::rollBack();
+        }
+
+        $this->assertSame(1, Follow::query()->count());
     }
 
     public function test_other_database_errors_are_not_swallowed(): void
