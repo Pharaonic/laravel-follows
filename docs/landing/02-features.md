@@ -23,4 +23,7 @@ items:
   - icon: shield-check
     title: Clean Deletes
     text: Deleting a model deletes its follows; a soft delete keeps them, so a restored model keeps its follows.
+  - icon: bot
+    title: AI Ready
+    text: "Ships a Laravel Boost guideline and a `follows-development` skill, so `php artisan boost:install` teaches Claude Code, Cursor, Codex or Copilot the whole API."
 ---

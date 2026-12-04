@@ -19,13 +19,13 @@ breadcrumbs:
 card:
   topic: database
   icon: star
-  tags: follows follow unfollow toggle followers subscriptions eloquent polymorphic morph users posts comments uuid ulid soft deletes events unique index
+  tags: follows follow unfollow toggle followers subscriptions eloquent polymorphic morph users posts comments uuid ulid soft deletes events unique index ai-ready laravel-boost
   description: "Let any Eloquent model follow any other: follow, unfollow and toggle with results that say what changed, a unique index that keeps each pair to one row, and native relations for counts and eager loading."
 
 seo:
   title: "{package.fullName} - Polymorphic Follows for Eloquent Models"
   description: "{package.name} adds follows between any two Laravel Eloquent models: follow, unfollow and toggle, database-enforced uniqueness, withCount and eager loading, UUID and ULID keys."
-  keywords: laravel follows, laravel follow package, eloquent follows, laravel polymorphic follows, laravel follow unfollow toggle, laravel followable, laravel follower, laravel follows count, laravel followers, laravel morph follows
+  keywords: laravel follows, laravel follow package, eloquent follows, laravel polymorphic follows, laravel follow unfollow toggle, laravel followable, laravel follower, laravel follows count, laravel followers, laravel morph follows, laravel boost, ai ready
   author: Pharaonic
   images:
     - "{package.cover}"
