@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## 13.2.0 - Unreleased
 
+### Added
+
+- Laravel Boost resources: a `resources/boost/guidelines/core.blade.php` guideline and a `follows-development` skill, installed into your coding agent by `php artisan boost:install`. The docs have an AI Ready section.
+
 ### Changed
 
 - A deadlock or MariaDB's error 1020 outside a transaction now runs the insert or delete again up to five runs in all, one budget shared by every reason to run again, after a short jittered pause that grows with each run. It was three runs without a pause, and error 1020 was not retried. Errors are recognized from `errorInfo` only. Inside a transaction these errors still reach the caller.
