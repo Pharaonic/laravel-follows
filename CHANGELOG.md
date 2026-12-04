@@ -2,6 +2,29 @@
 
 All notable changes to this project are documented here.
 
+## 10.1.0 - Unreleased
+
+### Behavior Changes from 10.0.x
+
+- Inside a database transaction, `FollowCreated` and `FollowRemoved` are now dispatched once the outermost transaction commits, and dropped when the change is rolled back. They used to be dispatched right after the write, so listeners could act on follows that were then rolled back.
+
+### Added
+
+- The `pharaonic.follows.events` setting (default `true`) and `Follow::withoutFollowEvents()`, which suppresses the package events for one callback; scopes nest and restore even when the callback throws.
+- English and Arabic translations of the exception messages (`follows::messages`), published with the `follows-translations` and `pharaonic-translations` tags.
+- An upgrade guide, including the move from the follows of `pharaonic/laravel-users`.
+
+### Fixed
+
+- On MariaDB 11.6.2 and later (`innodb_snapshot_isolation`), `follow()` and `followBy()` inside a transaction threw error 1020 and rolled the caller's transaction back when another request had committed the same follow after the transaction's first read. They now return false without the locking read. `toggleFollow()` still needs that read; the error reaches the caller to retry the transaction, as a deadlock does, and the documentation says so.
+- Unique violations are recognized from the driver's error code and text only. The SQLite check used to search the whole exception message, which also holds the statement's bindings, so a stored value containing `UNIQUE constraint failed` could make another error pass for "already followed".
+
+### Changed
+
+- Every PHP file declares `strict_types`.
+- `illuminate/config`, `illuminate/container`, `illuminate/events` and `illuminate/translation` are required explicitly, as the package uses them.
+- CI runs staged validate, style, analysis, test, database (MySQL 8.4, MariaDB 11, PostgreSQL 16), security and archive jobs behind one required quality gate, with pinned third-party actions.
+
 ## 10.0.1 - 2026-11-13
 
 ### Fixed

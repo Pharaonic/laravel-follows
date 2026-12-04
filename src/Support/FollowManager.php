@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Pharaonic\Laravel\Follows\Support;
 
 use Illuminate\Database\ConnectionInterface;
@@ -9,7 +11,9 @@ use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Lang;
 use InvalidArgumentException;
+use PDOException;
 use Pharaonic\Laravel\Follows\Events\FollowCreated;
 use Pharaonic\Laravel\Follows\Events\FollowRemoved;
 use Pharaonic\Laravel\Follows\Models\Follow;
@@ -43,7 +47,7 @@ final class FollowManager
      */
     public static function follow(Model $follower, Model $followable): bool
     {
-        return self::insert($follower, $followable)[1];
+        return self::insert($follower, $followable, false)[1];
     }
 
     /**
@@ -64,7 +68,7 @@ final class FollowManager
      */
     public static function toggle(Model $follower, Model $followable): bool
     {
-        [$follow, $created] = self::insert($follower, $followable);
+        [$follow, $created] = self::insert($follower, $followable, true);
 
         if ($created) {
             return true;
@@ -155,23 +159,21 @@ final class FollowManager
      */
     public static function isUniqueViolation(QueryException $exception): bool
     {
-        $errorInfo = is_array($exception->errorInfo) ? $exception->errorInfo : [];
-        $sqlState = isset($errorInfo[0]) && is_string($errorInfo[0]) ? $errorInfo[0] : (string) $exception->getCode();
-        $driverCode = $errorInfo[1] ?? null;
+        // Only the driver's error decides: the exception message also holds the
+        // statement's bindings, which a user-supplied value could fill with any text.
+        [$sqlState, $driverCode, $driverMessage] = self::driverError($exception);
 
-        // PostgreSQL: unique_violation.
-        if ($sqlState === '23505') {
-            return true;
-        }
-
-        // MySQL and MariaDB: ER_DUP_ENTRY, ER_DUP_ENTRY_WITH_KEY_NAME.
-        // SQL Server: duplicate key in a unique index or constraint.
-        if (in_array($driverCode, [1062, 1586, 2601, 2627], true)) {
-            return true;
-        }
-
-        // SQLite reports every constraint failure as code 19.
-        return str_contains($exception->getMessage(), 'UNIQUE constraint failed');
+        return match ($sqlState) {
+            // PostgreSQL: unique_violation.
+            '23505' => true,
+            // MySQL and MariaDB: ER_DUP_ENTRY, ER_DUP_ENTRY_WITH_KEY_NAME.
+            // SQL Server: duplicate key in a unique index or constraint.
+            // SQLite: SQLITE_CONSTRAINT (19, or SQLITE_CONSTRAINT_UNIQUE 2067 with
+            // extended codes), which covers every constraint, so its own text decides.
+            '23000' => in_array($driverCode, [1062, 1586, 2601, 2627], true)
+                || (in_array($driverCode, [19, 2067], true) && str_starts_with($driverMessage, 'UNIQUE constraint failed: ')),
+            default => false,
+        };
     }
 
     /**
@@ -179,9 +181,7 @@ final class FollowManager
      */
     public static function isDeadlock(QueryException $exception): bool
     {
-        $errorInfo = is_array($exception->errorInfo) ? $exception->errorInfo : [];
-        $sqlState = isset($errorInfo[0]) && is_string($errorInfo[0]) ? $errorInfo[0] : (string) $exception->getCode();
-        $driverCode = $errorInfo[1] ?? null;
+        [$sqlState, $driverCode] = self::driverError($exception);
 
         // MySQL and MariaDB report ER_LOCK_DEADLOCK (1213) as 40001, like SQL
         // Server's deadlock victim; PostgreSQL uses 40P01 for deadlock_detected.
@@ -189,29 +189,96 @@ final class FollowManager
     }
 
     /**
+     * Whether the unique index that refused the insert is the pair's own one.
+     * MySQL, MariaDB, PostgreSQL and SQL Server name it in the driver's error,
+     * matched at the position the driver puts it, never in the bindings or in
+     * the duplicate value the driver quotes. SQLite lists columns, not indexes.
+     */
+    public static function isPairViolation(QueryException $exception, string $table): bool
+    {
+        if (! self::isUniqueViolation($exception)) {
+            return false;
+        }
+
+        [$sqlState, $driverCode, $driverMessage] = self::driverError($exception);
+        $index = preg_quote($table.'_unique_pair', '/');
+
+        if (in_array($driverCode, [1062, 1586], true)) {
+            return preg_match("/ for key '(?:[^'.]+\\.)?".$index."'\\z/", $driverMessage) === 1;
+        }
+
+        if ($sqlState === '23505') {
+            return preg_match('/\\AERROR:\\s+duplicate key value violates unique constraint "'.$index.'"(?:\\R|\\z)/', $driverMessage) === 1;
+        }
+
+        if (in_array($driverCode, [2601, 2627], true)) {
+            return preg_match("/\\A(?:\\[[^\\]]*\\])*(?:Violation of UNIQUE KEY constraint '".$index."'\\.|Cannot insert duplicate key row in object '[^']*' with unique index '".$index."'\\.)/", $driverMessage) === 1;
+        }
+
+        return false;
+    }
+
+    /**
+     * The SQLSTATE, driver code and driver text of a failed statement, from
+     * PDO's errorInfo (or the PDO message without its prefix), never from the
+     * exception message that carries the bindings.
+     *
+     * @return array{0: string, 1: int|string|null, 2: string}
+     */
+    private static function driverError(QueryException $exception): array
+    {
+        $errorInfo = is_array($exception->errorInfo) ? $exception->errorInfo : [];
+        $sqlState = isset($errorInfo[0]) && is_string($errorInfo[0]) ? $errorInfo[0] : (string) $exception->getCode();
+        $driverCode = isset($errorInfo[1]) && (is_int($errorInfo[1]) || is_string($errorInfo[1])) ? $errorInfo[1] : null;
+
+        if (isset($errorInfo[2]) && is_string($errorInfo[2])) {
+            return [$sqlState, $driverCode, $errorInfo[2]];
+        }
+
+        // No driver text in errorInfo: the PDO message, without its "SQLSTATE[...]: ...: code " prefix.
+        $previous = $exception->getPrevious();
+        $message = $previous instanceof PDOException ? $previous->getMessage() : '';
+
+        return [$sqlState, $driverCode, (string) preg_replace('/\\ASQLSTATE\\[\\w+\\]: [^:]*: (?:\\d+ )?/', '', $message)];
+    }
+
+    /**
      * Insert the follow, unless the pair already has one.
+     *
+     * Without $needsRow, a pair the unique index refuses inside a transaction is
+     * reported as followed without the locking read that would fetch its row:
+     * MariaDB 11.6.2+ (innodb_snapshot_isolation) answers that read with error
+     * 1020 and rolls the caller's whole transaction back when another request
+     * committed the row after the transaction's snapshot.
      *
      * @return array{0: Follow|null, 1: bool} the follow (null when a model event
      *                                        cancelled the insert), and whether this call created it
      */
-    private static function insert(Model $follower, Model $followable): array
+    private static function insert(Model $follower, Model $followable, bool $needsRow): array
     {
         $pair = self::pair($follower, $followable);
 
         for ($attempt = 1; ; $attempt++) {
             $follow = new Follow($pair);
             $connection = $follow->getConnection();
+            $inTransaction = $connection->transactionLevel() > 0;
 
             try {
-                // Inside a transaction, a savepoint keeps a refused insert from
-                // aborting the caller's transaction (PostgreSQL aborts it otherwise).
-                $saved = $connection->transactionLevel() > 0
-                    ? $connection->transaction(function () use ($follow) {
-                        return $follow->save();
-                    })
-                    : $follow->save();
+                $saved = self::save($follow, $connection);
             } catch (QueryException $exception) {
                 if (self::isUniqueViolation($exception)) {
+                    $existing = self::findPair($pair);
+
+                    if ($existing instanceof Follow) {
+                        return [$existing, false];
+                    }
+
+                    // Refused by the pair's own index while the snapshot can't
+                    // see the row: another request committed it since.
+                    if (! $needsRow && $inTransaction && self::isPairViolation($exception, $follow->getTable())) {
+                        return [null, false];
+                    }
+
                     $existing = self::findPair($pair, true);
 
                     if ($existing instanceof Follow) {
@@ -236,7 +303,7 @@ final class FollowManager
                 return [null, false];
             }
 
-            Event::dispatch(new FollowCreated($follow, $follower, $followable));
+            self::dispatch($follow, new FollowCreated($follow, $follower, $followable));
 
             return [$follow, true];
         }
@@ -264,10 +331,60 @@ final class FollowManager
         if ($deleted) {
             $follow->exists = false;
 
-            Event::dispatch(new FollowRemoved($follow, $follower, $followable));
+            self::dispatch($follow, new FollowRemoved($follow, $follower, $followable));
         }
 
         return $deleted;
+    }
+
+    /**
+     * Save the new follow. Inside a transaction, a savepoint keeps a refused
+     * insert from aborting the caller's transaction (PostgreSQL aborts it otherwise).
+     *
+     * @throws QueryException
+     */
+    private static function save(Follow $follow, ConnectionInterface $connection): bool
+    {
+        if ($connection->transactionLevel() === 0) {
+            return $follow->save();
+        }
+
+        $saved = $connection->transaction(function () use ($follow): bool {
+            return $follow->save();
+        });
+
+        return $saved === true;
+    }
+
+    /**
+     * Dispatch the event once the outermost transaction of the follow's
+     * connection commits (now, without one), unless events are off or
+     * suppressed when the change is made. A rollback drops it.
+     */
+    private static function dispatch(Follow $follow, FollowCreated|FollowRemoved $event): void
+    {
+        if (! EventSwitch::enabled()) {
+            return;
+        }
+
+        Transactions::instance()->afterCommit(
+            $follow->getConnection(),
+            static function () use ($event): void {
+                Event::dispatch($event);
+            }
+        );
+    }
+
+    /**
+     * A package message in the application's locale.
+     *
+     * @param  array<string, int|string>  $replace
+     */
+    public static function message(string $key, array $replace = []): string
+    {
+        $message = Lang::get('follows::messages.'.$key, $replace);
+
+        return is_string($message) ? $message : $key;
     }
 
     /**
@@ -335,34 +452,33 @@ final class FollowManager
     private static function endpoint(Model $model, string $side): array
     {
         if (! $model->exists) {
-            throw new InvalidArgumentException(sprintf(
-                'The %s [%s] is not saved: save it before it follows or is followed.', $side, get_class($model)
-            ));
+            throw new InvalidArgumentException(self::message('unsaved', [
+                'side' => self::message('sides.'.$side), 'class' => get_class($model),
+            ]));
         }
 
         $key = self::key($model);
 
         if ($key === null) {
-            throw new InvalidArgumentException(sprintf(
-                'The %s [%s] has no usable primary key.', $side, get_class($model)
-            ));
+            throw new InvalidArgumentException(self::message('no_key', [
+                'side' => self::message('sides.'.$side), 'class' => get_class($model),
+            ]));
         }
 
         if (mb_strlen($key) > self::KEY_LENGTH) {
-            throw new InvalidArgumentException(sprintf(
-                'The key of the %s [%s] is %d characters long; the follows table stores keys of up to %d characters.',
-                $side, get_class($model), mb_strlen($key), self::KEY_LENGTH
-            ));
+            throw new InvalidArgumentException(self::message('key_too_long', [
+                'side' => self::message('sides.'.$side), 'class' => get_class($model),
+                'length' => mb_strlen($key), 'max' => self::KEY_LENGTH,
+            ]));
         }
 
         $type = $model->getMorphClass();
 
         if (mb_strlen($type) > self::TYPE_LENGTH) {
-            throw new InvalidArgumentException(sprintf(
-                'The morph type of the %s [%s] is %d characters long; the follows table stores types of up to %d characters. '
-                .'Register a shorter alias with Relation::morphMap().',
-                $side, get_class($model), mb_strlen($type), self::TYPE_LENGTH
-            ));
+            throw new InvalidArgumentException(self::message('type_too_long', [
+                'side' => self::message('sides.'.$side), 'class' => get_class($model),
+                'length' => mb_strlen($type), 'max' => self::TYPE_LENGTH,
+            ]));
         }
 
         return [$type, $key];
