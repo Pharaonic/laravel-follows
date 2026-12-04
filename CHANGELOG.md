@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## 7.2.0 - Unreleased
+
+### Fixed
+
+- The publish-tag tests compare paths with forward slashes, so they pass on Windows.
+
 ## 7.1.0 - 2026-12-04
 
 ### Behavior Changes from 7.0.x
