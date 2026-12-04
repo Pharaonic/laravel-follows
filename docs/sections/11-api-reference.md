@@ -34,6 +34,7 @@
 | `followable()` | `MorphTo` | The model that received the follow. |
 | `whereFollower(Model $follower)` | scope | Follows given by the model. Matches nothing for an unsaved model. |
 | `whereFollowable(Model $followable)` | scope | Follows received by the model. Matches nothing for an unsaved model. |
+| `withoutFollowEvents(callable $callback)` | static, returns the callback's result | Runs the callback without dispatching `FollowCreated` or `FollowRemoved` for the follows it changes. Scopes nest; events come back even when the callback throws. |
 | `id` | `int` | Primary key. |
 | `follower_type`, `followable_type` | `string` | `getMorphClass()` of each end, up to 191 characters. |
 | `follower_id`, `followable_id` | `string` | The key of each end as a string, up to 64 characters. |
@@ -43,8 +44,8 @@
 
 | Event | Properties | Dispatched |
 | --- | --- | --- |
-| `Pharaonic\Laravel\Follows\Events\FollowCreated` | `Follow $follow`, `Model $follower`, `Model $followable` | After a call inserted a follow. |
-| `Pharaonic\Laravel\Follows\Events\FollowRemoved` | `Follow $follow`, `Model $follower`, `Model $followable` | After a call deleted a follow (not on cleanup). |
+| `Pharaonic\Laravel\Follows\Events\FollowCreated` | `Follow $follow`, `Model $follower`, `Model $followable` | After a call inserted a follow, once the outermost transaction commits. |
+| `Pharaonic\Laravel\Follows\Events\FollowRemoved` | `Follow $follow`, `Model $follower`, `Model $followable` | After a call deleted a follow (not on cleanup), once the outermost transaction commits. |
 
 ### Exceptions
 
@@ -52,7 +53,9 @@
 | --- | --- | --- |
 | `InvalidArgumentException` | `follow()`, `unfollow()`, `toggleFollow()`, `followBy()`, `unfollowBy()` | A model is unsaved or has no key, a key is longer than 64 characters, or a morph type is longer than 191. Nothing is written. |
 | `Illuminate\Database\ClassMorphViolationException` | every method | `Relation::enforceMorphMap()` is on and a model has no alias. Nothing is written. |
-| `Illuminate\Database\QueryException` | every method | Any database error other than the pair's own unique index refusing a duplicate. |
+| `Illuminate\Database\QueryException` | every method | Any database error other than the pair's own unique index refusing a duplicate, including a deadlock or MariaDB's error 1020 inside your transaction (retry the transaction). |
+
+Exception messages are translated in English and Arabic under the `follows::messages` namespace.
 
 ### Configuration and publish tags
 
@@ -60,9 +63,11 @@
 | --- | --- |
 | `pharaonic.follows.table` | `follows` |
 | `pharaonic.follows.cleanup_on_delete` | `true` |
+| `pharaonic.follows.events` | `true` |
 
 | Tag | Publishes |
 | --- | --- |
 | `follows-config`, `pharaonic-config` | `config/pharaonic/follows.php` |
 | `follows-migrations`, `pharaonic-migrations` | `database/migrations/2026_11_04_000001_create_pharaonic_follows_table.php` |
-| `laravel-follows`, `pharaonic` | both |
+| `follows-translations`, `pharaonic-translations` | `resources/lang/vendor/follows` |
+| `laravel-follows`, `pharaonic` | all three |
