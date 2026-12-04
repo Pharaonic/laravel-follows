@@ -14,7 +14,7 @@ MariaDB 11.6.2 and later turn on `innodb_snapshot_isolation` by default. There, 
 
 ### Deadlocks
 
-On MySQL, a follow and an unfollow (or two toggles) of the same pair at the same moment can make InnoDB roll back one of the statements to break a deadlock. Outside a transaction, the package runs that statement again, up to three times, so the call still returns its normal result. Inside your own transaction, the database has already rolled the whole transaction back, so the deadlock reaches you; run the transaction with retries:
+On MySQL, a follow and an unfollow (or two toggles) of the same pair at the same moment can make InnoDB roll back one of the statements to break a deadlock. Outside a transaction, the package runs that statement again, after a short random pause that grows with each run, up to five runs in all, so the call still returns its normal result. MariaDB's error 1020 is retried the same way, and every reason to run the statement again shares those five runs. Errors are recognized from the driver's error code and SQLSTATE, never from the message. Inside your own transaction, the database has already rolled the whole transaction back, so the deadlock reaches you; run the transaction with retries:
 
 ```php
 DB::transaction(function () use ($user, $post) {
