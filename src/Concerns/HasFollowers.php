@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Pharaonic\Laravel\Follows\Concerns;
 
 use Illuminate\Database\Eloquent\Builder;

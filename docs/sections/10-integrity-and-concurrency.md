@@ -6,7 +6,11 @@ The `follows_unique_pair` index on (`followable_type`, `followable_id`, `followe
 
 Only a refusal by a unique index counts as "already followed", and only when the pair's row can then be read. Every other database error is thrown: a missing table, a lost connection, a `NOT NULL` failure, or a unique index of your own that refused the row.
 
-Inside a transaction the insert runs in a savepoint, so a refused insert doesn't abort your transaction on PostgreSQL. The pair's row is then read with a locking read, so a follow another request committed after your transaction started is still found: on MySQL, whose transactions read from a snapshot, a plain read would miss it.
+Inside a transaction the insert runs in a savepoint, so a refused insert doesn't abort your transaction on PostgreSQL. On MySQL and MariaDB, whose transactions read from a snapshot, a follow another request committed after your transaction started is invisible to a plain read. `follow()` and `followBy()` then answer from the refusal itself: the pair's own index refused the row, so it is followed, and they return false without reading it. `toggleFollow()` needs the row to delete it, so it reads it with a locking read, which returns it on MySQL.
+
+:::warning
+MariaDB 11.6.2 and later turn on `innodb_snapshot_isolation` by default. There, the locking read `toggleFollow()` needs inside your transaction fails with error 1020 ("Record has changed since last read") when another request committed the pair's follow after your transaction's first read, and MariaDB rolls your whole transaction back. The `QueryException` reaches you, as a deadlock does: retry the transaction. `unfollow()` inside a transaction can meet the same error when another request changed the follow since your first read. Outside a transaction there is no snapshot and the error cannot happen.
+:::
 
 ### Deadlocks
 
@@ -37,4 +41,4 @@ What is not: two toggles of the same pair at the same moment are not serialized.
 
 ### Tested databases
 
-The test suite runs on SQLite, MySQL 8.4 and PostgreSQL 16, including tests that start several PHP processes, each with its own connection, following, unfollowing or toggling the same pair at the same moment. On SQLite the database file serializes those writes; MySQL and PostgreSQL run them in parallel.
+The test suite runs on SQLite, MySQL 8.4, MariaDB 11 and PostgreSQL 16, including tests that start several PHP processes, each with its own connection, following, unfollowing or toggling the same pair at the same moment. On SQLite the database file serializes those writes; MySQL, MariaDB and PostgreSQL run them in parallel.

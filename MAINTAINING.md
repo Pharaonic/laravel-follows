@@ -18,13 +18,14 @@ None. Everything the package does is Eloquent glue.
 
 Configuration keys (`pharaonic.follows.*`), publish tags, and registered Blade, Artisan, macro, and validation names are public API.
 
-- Configuration: `pharaonic.follows.table` (default `follows`) and `pharaonic.follows.cleanup_on_delete` (default `true`).
-- Publish tags: `pharaonic`, `laravel-follows`, `pharaonic-config`, `follows-config`, `pharaonic-migrations`, and `follows-migrations`.
+- Configuration: `pharaonic.follows.table` (default `follows`), `pharaonic.follows.cleanup_on_delete` (default `true`), and `pharaonic.follows.events` (default `true`).
+- Translations: namespace `follows`, keys under `follows::messages`, English and Arabic in `resources/lang`.
+- Publish tags: `pharaonic`, `laravel-follows`, `pharaonic-config`, `follows-config`, `pharaonic-migrations`, `follows-migrations`, `pharaonic-translations`, and `follows-translations`.
 - `CanFollow`: `follow()`, `unfollow()`, `isFollowing()`, `toggleFollow()`, `followings()`. `HasFollowers`: `followers()`, `followBy()`, `unfollowBy()`, `followedBy()`, `scopeWhereFollowedBy()`. Neither trait defines a method of the other, so a model can use both.
 - `follow()`, `followBy()`, `unfollow()`, and `unfollowBy()` return whether the call changed the table; `toggleFollow()` returns the state it left. `isFollowing()` and `followedBy()` return false for an unsaved model; the writes throw `InvalidArgumentException` for one.
 - `Models\Follow` with `follower()`, `followable()`, `scopeWhereFollower()`, `scopeWhereFollowable()`, and the columns `follower_type`, `follower_id`, `followable_type`, `followable_id`.
-- `Events\FollowCreated` and `Events\FollowRemoved`, each with public `$follow`, `$follower`, and `$followable`, dispatched only when the call inserted or deleted the row.
-- `Support\FollowManager` and `Relations\FollowsMorphMany` are internal.
+- `Events\FollowCreated` and `Events\FollowRemoved`, each with public `$follow`, `$follower`, and `$followable`, dispatched only when the call inserted or deleted the row, after the outermost transaction commits. `Follow::withoutFollowEvents()` suppresses them.
+- `Support\FollowManager`, `Support\Transactions`, `Support\EventSwitch` and `Relations\FollowsMorphMany` are internal.
 
 ## Package-specific constraints
 
@@ -32,11 +33,13 @@ Configuration keys (`pharaonic.follows.*`), publish tags, and registered Blade, 
 - Later schema changes go in new migrations, never in the released one.
 - The migration refuses to run over an existing table (it may be the `laravel-users` table without the unique index).
 - Uniqueness comes from the `{table}_unique_pair` index, never from a read before the write. A unique violation counts as "already followed" only when the pair's row can be read afterwards; otherwise the insert is retried, then the exception is rethrown. Inside a transaction that read is a locking read (`sharedLock()`): a plain read under MySQL's REPEATABLE READ returns the transaction's snapshot and misses a row another request committed since, so the duplicate would be thrown instead of reported.
+- Database errors are classified only from the driver's error (`errorInfo`: SQLSTATE, driver code and driver text), never from the exception message, which also carries the statement's bindings; index names are matched only where each driver puts them.
 - A deadlock (SQLSTATE `40001` or `40P01`, MySQL error 1213) on the insert or delete runs the statement again, up to three times, but only outside a transaction: inside one, the database already rolled the caller's transaction back.
 - Ids are stored as strings (`varchar(64)`), so the follows relations compare the parent key as a string in `has()`, `whereHas()`, and `withCount()` (`FollowsMorphMany`): PostgreSQL refuses `bigint = varchar` and `uuid = varchar`. MySQL uses `CONCAT()` rather than `CAST()`, which fails when the connection collation differs from the table's.
-- Events are dispatched right after the write, inside the caller's transaction when there is one, because `ShouldDispatchAfterCommit` needs Laravel 10.30.
+- Events wait for the outermost commit of the `Follow` connection through `Support\Transactions`, which listens to `TransactionBeginning`, `TransactionCommitted` and `TransactionRolledBack` (Laravel's own after-commit support starts at 8.19 and `ShouldDispatchAfterCommit` at 10.30). A rolled-back level drops its events. Whether an event is suppressed is decided when the change is made.
+- Inside a transaction, `follow()` and `followBy()` answer a refusal by the pair's own index (`{table}_unique_pair`, named in the MySQL, MariaDB and PostgreSQL error) as "already followed" without a locking read: MariaDB 11.6.2+ (`innodb_snapshot_isolation`) answers a locking read of a row committed after the snapshot with error 1020 and rolls the caller's whole transaction back, so no savepoint can contain it. `toggleFollow()` needs the row and keeps the locking read; on MariaDB that error reaches the caller, who retries the transaction as after a deadlock.
 - `phpstan.neon.dist` also analyses `tests/Fixtures`: PHPStan analyses a trait only through a class that uses it.
-- `ConcurrencyTest` runs separate PHP processes (`tests/Processes/worker.php`) against a shared database: a SQLite file by default, MySQL or PostgreSQL through the `FOLLOWS_DB*` environment variables (`.github/workflows/databases.yml`).
+- `ConcurrencyTest` runs separate PHP processes (`tests/Processes/worker.php`) against a shared database: a SQLite file by default, MySQL, MariaDB (`FOLLOWS_DB=mysql`) or PostgreSQL through the `FOLLOWS_DB*` environment variables (the `databases` job of `.github/workflows/build.yml`).
 - The published-migration test needs a process where the migration class was never declared. `6.x` runs it as a PHPUnit class in separate processes; Pest cannot, so later lines run `tests/Processes/published-migration.php` as a subprocess.
 
 ## Branch notes
