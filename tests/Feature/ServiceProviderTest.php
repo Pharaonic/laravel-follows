@@ -23,34 +23,34 @@ class ServiceProviderTest extends TestCase
 
     public function test_the_configuration_is_published_to_config_pharaonic(): void
     {
-        $source = realpath(__DIR__.'/../../config/follows.php');
+        $source = (string) realpath(__DIR__.'/../../config/follows.php');
 
         foreach (['pharaonic', 'laravel-follows', 'pharaonic-config', 'follows-config'] as $tag) {
             $paths = ServiceProvider::pathsToPublish(FollowsServiceProvider::class, $tag);
             $published = [];
 
             foreach ($paths as $from => $to) {
-                $published[realpath($from) ?: $from] = $to;
+                $published[self::normalizedPath(realpath($from) ?: $from)] = self::normalizedPath($to);
             }
 
-            $this->assertArrayHasKey($source, $published, $tag);
-            $this->assertSame($this->app->configPath('pharaonic/follows.php'), $published[$source]);
+            $this->assertArrayHasKey(self::normalizedPath($source), $published, $tag);
+            $this->assertSame(self::normalizedPath($this->app->configPath('pharaonic/follows.php')), $published[self::normalizedPath($source)], $tag);
         }
     }
 
     public function test_the_migrations_are_published_to_database_migrations(): void
     {
-        $source = realpath(__DIR__.'/../../database/migrations');
+        $source = (string) realpath(__DIR__.'/../../database/migrations');
 
         foreach (['pharaonic', 'laravel-follows', 'pharaonic-migrations', 'follows-migrations'] as $tag) {
             $published = [];
 
             foreach (ServiceProvider::pathsToPublish(FollowsServiceProvider::class, $tag) as $from => $to) {
-                $published[realpath($from) ?: $from] = $to;
+                $published[self::normalizedPath(realpath($from) ?: $from)] = self::normalizedPath($to);
             }
 
-            $this->assertArrayHasKey($source, $published, $tag);
-            $this->assertSame($this->app->databasePath('migrations'), $published[$source]);
+            $this->assertArrayHasKey(self::normalizedPath($source), $published, $tag);
+            $this->assertSame(self::normalizedPath($this->app->databasePath('migrations')), $published[self::normalizedPath($source)], $tag);
         }
     }
 
@@ -64,5 +64,13 @@ class ServiceProviderTest extends TestCase
         unlink($file);
 
         $this->assertSame(['table' => 'follows', 'cleanup_on_delete' => true, 'events' => true], $cached['pharaonic']['follows']);
+    }
+
+    /**
+     * The path with forward slashes, so Windows paths compare equal.
+     */
+    private static function normalizedPath(string $path): string
+    {
+        return str_replace('\\', '/', $path);
     }
 }
