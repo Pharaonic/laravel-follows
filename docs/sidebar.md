@@ -10,6 +10,7 @@
   - [Events](#events)
   - [Deletes and Soft Deletes](#deletion-and-soft-deletes)
   - [Integrity and Concurrency](#integrity-and-concurrency)
+  - [AI Ready](#ai-ready)
 - API Reference
   - [Reference](#api-reference)
 - Examples

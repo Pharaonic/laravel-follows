@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here.
 
+## 10.2.0 - Unreleased
+
+### Added
+
+- Laravel Boost resources: a `resources/boost/guidelines/core.blade.php` guideline, installed by `php artisan boost:install` with Boost 1 on Laravel 10.49 and later, and a `follows-development` skill, a Boost 2 addition that Laravel 10 does not install. The docs have an AI Ready section.
+
+### Changed
+
+- A deadlock or MariaDB's error 1020 outside a transaction now runs the insert or delete again up to five runs in all, one budget shared by every reason to run again, after a short jittered pause that grows with each run. It was three runs without a pause, and error 1020 was not retried. Errors are recognized from `errorInfo` only. Inside a transaction these errors still reach the caller.
+
+### Fixed
+
+- In an application's tests that use `RefreshDatabase`, `FollowCreated` and `FollowRemoved` waited for the transaction it opens around each test, which never commits, so `Event::fake()` never saw them. That transaction no longer counts: the events are dispatched as if it were not there.
+- The publish-tag tests compare paths with forward slashes, so they pass on Windows.
+
 ## 10.1.0 - 2026-12-04
 
 ### Behavior Changes from 10.0.x
