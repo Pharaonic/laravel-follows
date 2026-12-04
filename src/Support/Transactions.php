@@ -21,6 +21,10 @@ use Illuminate\Database\Events\TransactionRolledBack;
  * an entry above the level a transaction ends at is dropped before anything
  * else runs: it never reaches a later, unrelated commit.
  *
+ * A transaction opened without an event, as the one RefreshDatabase opens
+ * around a test and never commits, does not count: the outermost transaction
+ * is the first one opened above it, as with Laravel's own after-commit handling.
+ *
  * @internal
  */
 final class Transactions
@@ -29,6 +33,20 @@ final class Transactions
      * @var array<string, array<int, array{level: int, callback: Closure}>>
      */
     private array $pending = [];
+
+    /**
+     * The levels opened without an event, per connection.
+     *
+     * @var array<string, int>
+     */
+    private array $base = [];
+
+    /**
+     * The level each connection was at when the package last saw it.
+     *
+     * @var array<string, int>
+     */
+    private array $seen = [];
 
     /**
      * The application's instance, bound as a singleton by the service provider.
@@ -47,10 +65,11 @@ final class Transactions
     {
         $name = self::name($connection);
         $level = $connection->transactionLevel();
+        $base = $this->observe($name, $level);
 
         $this->discardAbove($name, $level);
 
-        if ($level === 0) {
+        if ($level <= $base) {
             $callback();
 
             return;
@@ -64,13 +83,19 @@ final class Transactions
      */
     public function began(TransactionBeginning $event): void
     {
-        $this->discardAbove((string) $event->connectionName, $event->connection->transactionLevel() - 1);
+        $name = (string) $event->connectionName;
+        $level = $event->connection->transactionLevel();
+
+        $this->observe($name, $level - 1);
+        $this->seen[$name] = $level;
+        $this->discardAbove($name, $level - 1);
     }
 
     public function committed(TransactionCommitted $event): void
     {
         $name = (string) $event->connectionName;
         $level = $event->connection->transactionLevel();
+        $base = $this->observe($name, $level);
 
         // The transaction that committed was at $level + 1; anything above it ended unnoticed.
         $this->discardAbove($name, $level + 1);
@@ -79,7 +104,7 @@ final class Transactions
             return;
         }
 
-        if ($level > 0) {
+        if ($level > $base) {
             foreach ($this->pending[$name] as $index => $entry) {
                 $this->pending[$name][$index]['level'] = min($entry['level'], $level);
             }
@@ -97,7 +122,11 @@ final class Transactions
 
     public function rolledBack(TransactionRolledBack $event): void
     {
-        $this->discardAbove((string) $event->connectionName, $event->connection->transactionLevel());
+        $name = (string) $event->connectionName;
+        $level = $event->connection->transactionLevel();
+
+        $this->observe($name, $level);
+        $this->discardAbove($name, $level);
     }
 
     /**
@@ -118,6 +147,24 @@ final class Transactions
         } else {
             $this->pending[$name] = $kept;
         }
+    }
+
+    /**
+     * Record the level the connection is at, and return how many of its
+     * levels were opened without an event. Levels above the last one seen were
+     * opened without one; a level below it means the ones above it ended.
+     */
+    private function observe(string $name, int $level): int
+    {
+        if ($level > ($this->seen[$name] ?? 0)) {
+            $this->base[$name] = $level;
+        } elseif (isset($this->base[$name]) && $this->base[$name] > $level) {
+            $this->base[$name] = $level;
+        }
+
+        $this->seen[$name] = $level;
+
+        return $this->base[$name] ?? 0;
     }
 
     private static function name(ConnectionInterface $connection): string

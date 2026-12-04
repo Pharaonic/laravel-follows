@@ -132,6 +132,36 @@ class UniqueViolationTest extends TestCase
     }
 
     /**
+     * @return array<string, array{0: string, 1: int|string|null, 2: string, 3: bool}>
+     */
+    public function snapshotConflicts(): array
+    {
+        return [
+            'mariadb record changed' => ['HY000', 1020, "Record has changed since last read in table 'follows'", true],
+            'driver code as a string' => ['HY000', '1020', "Record has changed since last read in table 'follows'", true],
+            'mysql deadlock' => ['40001', 1213, 'Deadlock found when trying to get lock', false],
+            'pgsql error 1020 in the text only' => ['22P02', 7, 'ERROR:  invalid input syntax: 1020', false],
+            'no driver code' => ['HY000', null, 'General error: 1020', false],
+        ];
+    }
+
+    /**
+     * @dataProvider snapshotConflicts
+     *
+     * @param  int|string|null  $driverCode
+     */
+    public function test_only_snapshot_conflicts_are_recognized(string $sqlState, $driverCode, string $message, bool $conflict): void
+    {
+        $pdo = new PDOException('SQLSTATE['.$sqlState.']: General error: '.$message);
+        $pdo->errorInfo = [$sqlState, $driverCode, $message];
+
+        // The bindings Laravel appends to the message never count.
+        $exception = new QueryException('insert into "follows" ...', ['1020'], $pdo);
+
+        $this->assertSame($conflict, FollowManager::isSnapshotConflict($exception));
+    }
+
+    /**
      * @param  array<int, string>  $bindings
      */
     private function exception(string $sqlState, ?int $driverCode, string $message, array $bindings = []): QueryException
