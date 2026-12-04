@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here.
 
+## 7.2.0 - Unreleased
+
+### Changed
+
+- A deadlock or MariaDB's error 1020 outside a transaction now runs the insert or delete again up to five runs in all, one budget shared by every reason to run again, after a short jittered pause that grows with each run. It was three runs without a pause, and error 1020 was not retried. Errors are recognized from `errorInfo` only. Inside a transaction these errors still reach the caller.
+
+### Fixed
+
+- In an application's tests that use `RefreshDatabase`, `FollowCreated` and `FollowRemoved` waited for the transaction it opens around each test, which never commits, so `Event::fake()` never saw them. That transaction no longer counts: the events are dispatched as if it were not there.
+- The publish-tag tests compare paths with forward slashes, so they pass on Windows.
+
 ## 7.1.0 - 2026-12-04
 
 ### Behavior Changes from 7.0.x
