@@ -38,9 +38,10 @@ final class FollowManager
     public const KEY_LENGTH = 64;
 
     /**
-     * How many times a write runs when a concurrent request keeps getting in its way.
+     * How many times a write runs, in all, when concurrent requests keep
+     * getting in its way: one budget shared by every reason to run it again.
      */
-    private const ATTEMPTS = 3;
+    private const ATTEMPTS = 5;
 
     /**
      * Follow the followable. True when this call created the follow.
@@ -198,6 +199,21 @@ final class FollowManager
     }
 
     /**
+     * Whether MariaDB refused a statement because a row changed after the
+     * transaction's snapshot (ER_CHECKREAD, error 1020, innodb_snapshot_isolation,
+     * on by default from MariaDB 11.6.2) and rolled the transaction back.
+     * Only the driver's error code is read: the exception message carries the
+     * bindings, so a value a user sent could otherwise make another error look
+     * like this one.
+     */
+    public static function isSnapshotConflict(QueryException $exception): bool
+    {
+        [, $driverCode] = self::driverError($exception);
+
+        return $driverCode === 1020 || $driverCode === '1020';
+    }
+
+    /**
      * Whether the unique index that refused the insert is the pair's own one.
      * MySQL, MariaDB, PostgreSQL and SQL Server name it in the driver's error,
      * matched at the position the driver puts it, never in the bindings or in
@@ -305,6 +321,8 @@ final class FollowManager
                     throw $exception;
                 }
 
+                self::pause($attempt);
+
                 continue;
             }
 
@@ -334,6 +352,8 @@ final class FollowManager
                 if ($attempt >= self::ATTEMPTS || ! self::canRetry($exception, $follow->getConnection())) {
                     throw $exception;
                 }
+
+                self::pause($attempt);
             }
         }
 
@@ -420,13 +440,24 @@ final class FollowManager
     }
 
     /**
-     * Whether a failed statement can simply run again: a deadlock outside a
-     * transaction. Inside one, the database rolled the whole transaction back,
-     * so only the caller can retry it.
+     * Whether a failed statement can simply run again: a deadlock, or
+     * MariaDB's snapshot conflict (error 1020), outside a transaction. Inside
+     * one, the database rolled the whole transaction back, so only the caller
+     * can retry it.
      */
     private static function canRetry(QueryException $exception, ConnectionInterface $connection): bool
     {
-        return self::isDeadlock($exception) && $connection->transactionLevel() === 0;
+        return (self::isDeadlock($exception) || self::isSnapshotConflict($exception))
+            && $connection->transactionLevel() === 0;
+    }
+
+    /**
+     * Wait a short, growing, jittered pause before a write runs again, so
+     * racing writers stop colliding.
+     */
+    private static function pause(int $attempt): void
+    {
+        usleep(random_int(5000, 20000) * $attempt);
     }
 
     /**
